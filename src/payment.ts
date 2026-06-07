@@ -87,11 +87,13 @@ export async function createPaymentIntent(input: z.infer<typeof initiatePaymentS
     throw new Error(`GeniusPay error: ${JSON.stringify(error)}`);
   }
 
+  const text = await response.text();
   let data;
   try {
-    data = await response.json();
+    data = JSON.parse(text);
   } catch (err) {
-    throw new Error("GeniusPay returned an invalid JSON response (likely HTML/maintenance/redirect page)");
+    console.error("GeniusPay non-JSON response body:", text);
+    throw new Error(`GeniusPay returned non-JSON response: ${text.slice(0, 300)}`);
   }
 
   const checkoutUrl: string = data?.data?.checkout_url ?? data?.data?.payment_url;
