@@ -87,6 +87,11 @@ export async function createPaymentIntent(input: z.infer<typeof initiatePaymentS
     throw new Error(`GeniusPay error: ${JSON.stringify(error)}`);
   }
 
+  console.log("GeniusPay Response URL:", response.url);
+  console.log("GeniusPay Response Status:", response.status);
+  console.log("GeniusPay API Key Prefix:", config.geniuspay.apiKey ? config.geniuspay.apiKey.slice(0, 12) : "MISSING", "Length:", config.geniuspay.apiKey.length);
+  console.log("GeniusPay API Secret Prefix:", config.geniuspay.apiSecret ? config.geniuspay.apiSecret.slice(0, 12) : "MISSING", "Length:", config.geniuspay.apiSecret.length);
+
   const text = await response.text();
   let data;
   try {
