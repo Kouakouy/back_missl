@@ -18,7 +18,7 @@ export function calculateAmount(voteQuantity: number) {
   return voteQuantity * VOTE_PRICE;
 }
 
-const GENIUSPAY_BASE_URL = "http://pay.genius.ci/api/v1/merchant";
+const GENIUSPAY_BASE_URL = "https://pay.genius.ci/api/v1/merchant";
 
 export async function createPaymentIntent(input: z.infer<typeof initiatePaymentSchema>) {
   const candidate = await Candidate.findOne({ _id: input.candidateId, isActive: true });
@@ -87,7 +87,13 @@ export async function createPaymentIntent(input: z.infer<typeof initiatePaymentS
     throw new Error(`GeniusPay error: ${JSON.stringify(error)}`);
   }
 
-  const data = await response.json();
+  let data;
+  try {
+    data = await response.json();
+  } catch (err) {
+    throw new Error("GeniusPay returned an invalid JSON response (likely HTML/maintenance/redirect page)");
+  }
+
   const checkoutUrl: string = data?.data?.checkout_url ?? data?.data?.payment_url;
 
   if (!checkoutUrl) {
