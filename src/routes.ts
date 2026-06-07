@@ -9,6 +9,7 @@ import { requireAdmin, signAdminToken, loginSchema, type AuthRequest } from "./a
 import { AuditLog, Candidate, Contest, Duel, Payment, Vote, Admin } from "./models.js";
 import { createPaymentIntent, failPayment, initiatePaymentSchema, validatePayment } from "./payment.js";
 import { config } from "./config.js";
+import { rateLimiter } from "./rateLimit.js";
 
 
 export const router = Router();
@@ -19,7 +20,7 @@ function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown) {
 
 router.get("/health", (_req, res) => res.json({ ok: true }));
 
-router.post("/auth/login", async (req, res) => {
+router.post("/auth/login", rateLimiter(5, 60 * 1000), async (req, res) => {
   const input = parseBody(loginSchema, req.body);
   const admin = await Admin.findOne({ email: input.email.toLowerCase() });
   if (!admin || !(await bcrypt.compare(input.password, admin.passwordHash))) {
@@ -65,7 +66,7 @@ router.get("/duels/:id", async (req, res) => {
   res.json({ duel });
 });
 
-router.post("/payments/initiate", async (req, res) => {
+router.post("/payments/initiate", rateLimiter(10, 60 * 1000), async (req, res) => {
   const input = parseBody(initiatePaymentSchema, req.body);
   const intent = await createPaymentIntent(input);
   res.status(201).json({
@@ -95,7 +96,15 @@ router.post("/payments/geniuspay/webhook", async (req, res) => {
 
   // 3. Vérifier la signature HMAC (avec rawBody pour correspondance exacte)
   const webhookSecret = config.geniuspay.webhookSecret;
-  if (webhookSecret) {
+  if (!webhookSecret) {
+    if (!config.geniuspay.simulation) {
+      console.error("GeniusPay Webhook Error: GENIUSPAY_WEBHOOK_SECRET is not configured!");
+      res.status(500).json({ error: "Webhook signature secret is not configured on the server" });
+      return;
+    }
+    // Si en mode simulation et que la clé secrète n'est pas configurée, on bypass
+    console.warn("GeniusPay Webhook: Bypass de la signature en mode simulation");
+  } else {
     const rawBody = (req as any).rawBody
       ? (req as any).rawBody.toString("utf8")
       : JSON.stringify(req.body);

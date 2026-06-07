@@ -3,7 +3,7 @@ import { z } from "zod";
 import { config } from "./config.js";
 import { Candidate, Payment, Vote } from "./models.js";
 
-export const VOTE_PRICE = 100;
+export const VOTE_PRICE = 1000; // 1000 FCFA par vote (minimum GeniusPay : 1000 FCFA)
 
 export const initiatePaymentSchema = z.object({
   candidateId: z.string(),
