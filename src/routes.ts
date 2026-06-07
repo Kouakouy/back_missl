@@ -78,60 +78,86 @@ router.post("/payments/initiate", async (req, res) => {
 });
 
 router.post("/payments/geniuspay/webhook", async (req, res) => {
-  // Support both X-Webhook-* and X-GeniusPay-* headers
-  const signature = (req.headers["x-webhook-signature"] ?? req.headers["x-geniuspay-signature"]) as string | undefined;
-  const timestamp = (req.headers["x-webhook-timestamp"] ?? req.headers["x-geniuspay-timestamp"]) as string | undefined;
-  const webhookSecret = config.geniuspay.webhookSecret;
+  const crypto = await import("crypto");
 
-  if (webhookSecret && signature) {
-    const crypto = await import("crypto");
-    // Use raw request body if available (configured in app.ts) to guarantee precise match
-    const rawBody = (req as any).rawBody 
-      ? (req as any).rawBody.toString("utf8") 
+  // 1. Lire les headers requis selon le guide GeniusPay
+  const signature = (req.headers["x-webhook-signature"] ?? req.headers["x-geniuspay-signature"]) as string | undefined;
+  const timestamp  = (req.headers["x-webhook-timestamp"]  ?? req.headers["x-geniuspay-timestamp"])  as string | undefined;
+  const event      = ((req.headers["x-webhook-event"]     ?? req.headers["x-geniuspay-event"]) as string | undefined)
+                     ?? req.body?.event ?? "";
+
+  // 2. Vérifier la présence des headers obligatoires
+  if (!signature || !timestamp || !event) {
+    console.warn("GeniusPay Webhook: Headers manquants", { signature: !!signature, timestamp: !!timestamp, event: !!event });
+    res.status(400).json({ type: "about:blank", title: "Bad Request", status: 400, detail: "Required header is not present." });
+    return;
+  }
+
+  // 3. Vérifier la signature HMAC (avec rawBody pour correspondance exacte)
+  const webhookSecret = config.geniuspay.webhookSecret;
+  if (webhookSecret) {
+    const rawBody = (req as any).rawBody
+      ? (req as any).rawBody.toString("utf8")
       : JSON.stringify(req.body);
 
-    const dataToSign = timestamp ? `${timestamp}.${rawBody}` : rawBody;
+    const dataToSign = `${timestamp}.${rawBody}`;
     const expected = crypto.createHmac("sha256", webhookSecret).update(dataToSign).digest("hex");
-    
+
     try {
       const expectedBuf = Buffer.from(expected);
       const signatureBuf = Buffer.from(signature);
       if (expectedBuf.length !== signatureBuf.length || !crypto.timingSafeEqual(expectedBuf, signatureBuf)) {
-        res.status(401).json({ error: "Invalid signature" });
+        console.warn("GeniusPay Webhook: Signature invalide", { event });
+        res.status(401).json({ type: "about:blank", title: "Unauthorized", status: 401, detail: "Invalid signature" });
         return;
       }
-    } catch (e) {
-      res.status(401).json({ error: "Signature verification failed" });
+    } catch {
+      res.status(401).json({ type: "about:blank", title: "Unauthorized", status: 401, detail: "Signature verification failed" });
       return;
     }
   }
 
-  const event: string = req.body?.event ?? (req.headers["x-webhook-event"] ?? req.headers["x-geniuspay-event"]) ?? "";
+  // 4. Vérifier le timestamp (protection anti-replay attack — tolérance 5 minutes)
+  const currentTime = Math.floor(Date.now() / 1000);
+  const timeDiff = Math.abs(currentTime - parseInt(timestamp, 10));
+  if (timeDiff > 300) {
+    console.warn("GeniusPay Webhook: Timestamp trop ancien", { timeDiff });
+    res.status(400).json({ type: "about:blank", title: "Bad Request", status: 400, detail: "Timestamp too old" });
+    return;
+  }
+
+  // 5. Extraire la référence de la transaction
   const transaction = req.body?.data;
   // Support both nested data.transaction (old doc) and direct data (new webhook integration guide)
   const transactionData = transaction?.transaction ?? transaction;
   const reference: string = transactionData?.metadata?.reference ?? transactionData?.reference ?? "";
   const providerTransactionId: string = String(transactionData?.id ?? "");
 
+  console.log("GeniusPay Webhook reçu", { event, reference, providerTransactionId });
+
   if (!reference) {
     res.status(400).json({ error: "Missing reference in metadata" });
     return;
   }
 
+  // 6. Traiter selon le type d'événement
   if (event === "payment.success") {
     const result = await validatePayment(reference, providerTransactionId);
-    res.json({ ok: true, alreadyValidated: result.alreadyValidated });
+    console.log("Paiement validé", { reference, alreadyValidated: result.alreadyValidated });
+    res.json({ success: true, message: "Webhook processed successfully", alreadyValidated: result.alreadyValidated });
     return;
   }
 
   if (event === "payment.failed" || event === "payment.cancelled") {
     await failPayment(reference);
-    res.json({ ok: true });
+    console.log("Paiement échoué/annulé", { reference, event });
+    res.json({ success: true, message: "Webhook processed successfully" });
     return;
   }
 
-  // Événement ignoré (payment.initiated, payment.refunded, etc.)
-  res.json({ ok: true, ignored: true });
+  // Événement ignoré (payment.initiated, payment.refunded, webhook.test, etc.)
+  console.log("GeniusPay Webhook: Événement ignoré", { event });
+  res.json({ success: true, message: "Webhook processed successfully", ignored: true });
 });
 
 router.get("/rankings", async (_req, res) => {
